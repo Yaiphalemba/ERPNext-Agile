@@ -61,7 +61,7 @@ def get_columns(filters):
         {"label": _("Bugs Reported"),        "fieldname": "bugs_reported",        "fieldtype": "Int",     "width": 110},
         {"label": _("Raw Story Pts"),        "fieldname": "raw_story_points",     "fieldtype": "Float",   "precision": 1,    "width": 130},
         {"label": _("Weighted Pts"),         "fieldname": "weighted_points",      "fieldtype": "Float",   "precision": 2,    "width": 130},
-        {"label": _("Avg Contribution %"),   "fieldname": "avg_contribution_pct", "fieldtype": "Percent", "width": 140},
+        # {"label": _("Avg Contribution %"),   "fieldname": "avg_contribution_pct", "fieldtype": "Percent", "width": 140},
         {"label": _("Avg Pts / Task"),       "fieldname": "avg_points_per_task",  "fieldtype": "Float",   "precision": 2,    "width": 120},
         {"label": _("Completion Rate"),      "fieldname": "completion_rate",      "fieldtype": "Percent", "width": 130},
         {"label": _("Performance Score"),    "fieldname": "performance_score",    "fieldtype": "Float",   "precision": 2,    "width": 150},

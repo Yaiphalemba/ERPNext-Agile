@@ -187,6 +187,7 @@ frappe.ui.form.on('Task', {
     project: function(frm) {
         if (frm.doc.project && frm.doc.is_agile) {
             // Load project-specific agile configuration
+            toggle_exp_end_date(frm);
             load_project_agile_config(frm);
             filter_status_dropdown(frm);
             parent_issue_query(frm);
@@ -203,8 +204,9 @@ frappe.ui.form.on('Task', {
 });
 
 function toggle_exp_end_date(frm) {
-    frm.set_df_property('exp_end_date', 'reqd', 1);
- 
+    if (frm.doc.custom_mandatory_timeline && frm.doc.custom_mandatory_timeline === 1) {
+        frm.set_df_property('exp_start_date', 'reqd', 1);
+        frm.set_df_property('exp_end_date', 'reqd', 1);
         if (!frm.is_new()) {
             if (frappe.user.has_role('Project Manager') || !frm.doc.exp_end_date) {
                 frm.set_df_property('exp_end_date', 'read_only', 0);
@@ -214,6 +216,7 @@ function toggle_exp_end_date(frm) {
         } else {
             frm.set_df_property('exp_end_date', 'read_only', 0);
         }
+    }
 }
 
 function hide_sidebar_assignment(frm) {
