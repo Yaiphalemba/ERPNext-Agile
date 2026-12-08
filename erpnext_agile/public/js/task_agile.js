@@ -208,13 +208,16 @@ function toggle_exp_end_date(frm) {
         frm.set_df_property('exp_start_date', 'reqd', 1);
         frm.set_df_property('exp_end_date', 'reqd', 1);
         if (!frm.is_new()) {
-            if (frappe.user.has_role('Project Manager') || !frm.doc.exp_end_date) {
+            if (frappe.user.has_role('Project Manager') || !frm.doc.exp_end_date || !frm.doc.exp_start_date) {
                 frm.set_df_property('exp_end_date', 'read_only', 0);
+                frm.set_df_property('exp_start_date', 'read_only', 0);
             } else {
                 frm.set_df_property('exp_end_date', 'read_only', 1);
+                frm.set_df_property('exp_start_date', 'read_only', 1);
             }
         } else {
             frm.set_df_property('exp_end_date', 'read_only', 0);
+            frm.set_df_property('exp_start_date', 'read_only', 0);
         }
     }
 }
