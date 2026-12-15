@@ -103,7 +103,7 @@
    "fieldname": "environment",
    "fieldtype": "Select",
    "label": "Environment",
-   "options": "Development\nStaging\nProduction"
+   "options": "Development\nStaging\nProduction\nQA"
   },
   {
    "fetch_from": "test_cycle.release_version",
@@ -178,7 +178,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-04-17 16:53:41.826147",
+ "modified": "2026-12-15 16:05:30.219436",
  "modified_by": "Administrator",
  "module": "Erpnext Agile",
  "name": "Test Execution",
