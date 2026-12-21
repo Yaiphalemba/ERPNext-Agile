@@ -25,8 +25,10 @@ frappe.ui.form.on('Test Case', {
     refresh(frm) {
         // Set test_case_id as title field
         frm.set_df_property('test_case_id', 'bold', 1);
-        assignee_users_query(frm)
+        assignee_users_query(frm);
         set_custom_components_and_labels_query(frm);
+        setup_link_tables(frm); // <-- Lock down bugs table & set queries on load
+
         if (!frm.is_new()) {
             // Add custom buttons
             frm.add_custom_button(__('Execute Test'), () => {
@@ -51,25 +53,14 @@ frappe.ui.form.on('Test Case', {
     },
     
     project(frm) {
-        // Filter linked items based on project
         if (frm.doc.project) {
-            frm.fields_dict['linked_items'].grid.get_field('link_name').get_query = function(doc, cdt, cdn) {
-                let row = locals[cdt][cdn];
-                if (row.link_doctype === 'Task') {
-                    return {
-                        filters: {
-                            'project': frm.doc.project,
-                            'is_group': 0
-                        }
-                    };
-                }
-            };
+            setup_link_tables(frm);
             assignee_users_query(frm);
             set_custom_components_and_labels_query(frm);
         }
     },
 
-    assigned_to_users(frm){
+    assigned_to_users(frm) {
         assignee_users_query(frm);
     }
 });
@@ -84,44 +75,58 @@ frappe.ui.form.on('Test Step', {
 });
 
 frappe.ui.form.on('Test Case Link', {
-    link_doctype(frm, cdt, cdn) {
-        // Clear link_name when doctype changes
-        let row = locals[cdt][cdn];
-        row.link_name = '';
-        frm.refresh_field('linked_items');
+    // Fires ONLY when a row is added to the 'bugs' table
+    bugs_add(frm, cdt, cdn) {
+        frappe.model.set_value(cdt, cdn, {
+            'link_doctype': 'Task',
+            'type': 'Bug'
+        });
     },
+    link_doctype(frm, cdt, cdn) {
+        let row = locals[cdt][cdn];
+        // Guardrail in case someone bypasses read-only on bugs
+        if (row.parentfield === 'bugs' && row.link_doctype !== 'Task') {
+            frappe.model.set_value(cdt, cdn, 'link_doctype', 'Task');
+            return;
+        }
+        row.link_name = '';
+        frm.refresh_field(row.parentfield);
+    },
+
     link_name(frm, cdt, cdn) {
         let row = locals[cdt][cdn];
-        
-        // Early exit: If we don't have what we need, bail out.
         if (!row.link_doctype || !row.link_name) return;
 
-        // A clean map of DocTypes to the fields we want to fetch
         const fieldMap = {
             'Task': ['subject', 'issue_type'],
             'Project': ['project_name', 'project_type']
         };
 
         const fieldsToFetch = fieldMap[row.link_doctype];
-        
-        // If it's not a Task or Project, we don't care.
         if (!fieldsToFetch) return;
 
-        // ONE server call to rule them all
         frappe.db.get_value(row.link_doctype, row.link_name, fieldsToFetch)
             .then(r => {
-                // Check if the document actually exists/returned data
                 if (!r.message || Object.keys(r.message).length === 0) {
                     frappe.msgprint(__('Invalid {0}: {1}', [row.link_doctype, row.link_name]));
                     frappe.model.set_value(cdt, cdn, 'link_name', '');
                     return;
                 }
 
-                // Destructure or fallback to map the right fields
+                // Extra client-side check if someone pastes a non-Bug Task ID into 'bugs'
+                if (row.parentfield === 'bugs' && r.message.issue_type !== 'Bug') {
+                    frappe.msgprint(__('Only Tasks of type "Bug" can be linked in the Bugs table.'));
+                    frappe.model.set_value(cdt, cdn, {
+                        'link_name': '',
+                        'title': '',
+                        'type': 'Bug'
+                    });
+                    return;
+                }
+
                 const title = r.message.subject || r.message.project_name;
                 const type = r.message.issue_type || r.message.project_type;
 
-                // Set multiple values at once. Frappe handles the grid refresh automatically!
                 frappe.model.set_value(cdt, cdn, {
                     'title': title,
                     'type': type
@@ -289,5 +294,37 @@ function set_custom_components_and_labels_query(frm) {
                 }
             };
         }
+    });
+}
+
+function setup_link_tables(frm) {
+    // 1. Make link_doctype and type read-only specifically in the 'bugs' grid
+    const bugs_grid = frm.fields_dict['bugs'].grid;
+    bugs_grid.update_docfield_property('link_doctype', 'read_only', 1);
+    bugs_grid.update_docfield_property('type', 'read_only', 1);
+
+    // 2. Query for 'linked_items'
+    frm.set_query('link_name', 'linked_items', function(doc, cdt, cdn) {
+        let row = locals[cdt][cdn];
+        if (row.link_doctype === 'Task' && frm.doc.project) {
+            return {
+                filters: {
+                    'project': frm.doc.project,
+                    'is_group': 0
+                }
+            };
+        }
+    });
+
+    // 3. Query for 'bugs' (strictly Bugs, and scoped to project if set)
+    frm.set_query('link_name', 'bugs', function(doc, cdt, cdn) {
+        let filters = {
+            'issue_type': 'Bug',
+            'is_group': 0
+        };
+        if (frm.doc.project) {
+            filters['project'] = frm.doc.project;
+        }
+        return { filters };
     });
 }

@@ -36,7 +36,8 @@
   "components",
   "component_filter",
   "section_break_5",
-  "linked_items"
+  "linked_items",
+  "bugs"
  ],
  "fields": [
   {
@@ -235,6 +236,12 @@
    "fieldname": "tester_comments",
    "fieldtype": "Small Text",
    "label": "Tester Comments"
+  },
+  {
+   "fieldname": "bugs",
+   "fieldtype": "Table",
+   "label": "Bugs",
+   "options": "Test Case Link"
   }
  ],
  "grid_page_length": 50,
@@ -245,8 +252,8 @@
    "link_fieldname": "test_case"
   }
  ],
- "modified": "2026-07-20 11:26:53.963910",
- "modified_by": "mangshatabams@rapifuzz.com",
+ "modified": "2026-12-21 10:16:31.215497",
+ "modified_by": "Administrator",
  "module": "Erpnext Agile",
  "name": "Test Case",
  "naming_rule": "Expression",

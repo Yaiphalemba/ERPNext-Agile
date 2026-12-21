@@ -92,27 +92,34 @@ def sync_test_execution_defect_details(doc):
 
 def link_task_to_test_cases(doc):
     """
-    For each test case linked to this task, ensure that the task is listed in the test case's linked tasks.
-    This maintains bidirectional linking between tasks and test cases.
+    For each test case linked to this task, ensure that the task is listed in
+    the test case's 'bugs' table (if issue_type == 'Bug') or 'linked_items' table.
     """
-    
-    for entry in doc.custom_test_cases:
-        test_case_doc = frappe.get_doc('Test Case', entry.test_case)
-        
-        # Check if the task is already linked in the test case's linked items
-        if not any(link.link_doctype == 'Task' and link.link_name == doc.name for link in test_case_doc.linked_items):
-            # If not linked, add it
-            test_case_doc.append('linked_items', {
-                'link_doctype': 'Task',
-                'link_name': doc.name,
-                'title': doc.subject,
-                'type': doc.issue_type,
+    if doc.flags.sync_in_progress:
+        return
+
+    target_table = "bugs" if doc.issue_type == "Bug" else "linked_items"
+
+    for entry in (doc.custom_test_cases or []):
+        if not entry.test_case or not frappe.db.exists("Test Case", entry.test_case):
+            continue
+
+        test_case_doc = frappe.get_doc("Test Case", entry.test_case)
+        existing_rows = test_case_doc.get(target_table) or []
+
+        if not any(link.link_doctype == "Task" and link.link_name == doc.name for link in existing_rows):
+            test_case_doc.append(target_table, {
+                "link_doctype": "Task",
+                "link_name": doc.name,
+                "title": doc.subject,
+                "type": doc.issue_type,
             })
             test_case_doc.flags.sync_in_progress = True
             test_case_doc.save(ignore_permissions=True)
 
+
 def remove_unlinked_test_cases(doc):
-    """Remove this Task from Test Cases that were unlinked during this save."""
+    """Remove this Task from both 'linked_items' and 'bugs' on Test Cases that were unlinked."""
     if doc.is_new() or doc.flags.sync_in_progress:
         return
 
@@ -120,25 +127,33 @@ def remove_unlinked_test_cases(doc):
     if not old_doc:
         return
 
-    # Find which test cases were present before the save, but are missing now
-    old_tcs = {row.test_case for row in old_doc.custom_test_cases if row.test_case}
-    current_tcs = {row.test_case for row in doc.custom_test_cases if row.test_case}
-    
+    old_tcs = {row.test_case for row in (old_doc.custom_test_cases or []) if row.test_case}
+    current_tcs = {row.test_case for row in (doc.custom_test_cases or []) if row.test_case}
+
     removed_tcs = old_tcs - current_tcs
 
     for tc_name in removed_tcs:
+        if not frappe.db.exists("Test Case", tc_name):
+            continue
+
         tc_doc = frappe.get_doc("Test Case", tc_name)
-        
-        initial_count = len(tc_doc.linked_items)
-        
-        # Filter out this task from the Test Case's child table
+
+        initial_linked_count = len(tc_doc.linked_items or [])
+        initial_bugs_count = len(tc_doc.bugs or [])
+
         tc_doc.linked_items = [
-            link for link in tc_doc.linked_items 
-            if not (link.link_doctype == 'Task' and link.link_name == doc.name)
+            link for link in (tc_doc.linked_items or [])
+            if not (link.link_doctype == "Task" and link.link_name == doc.name)
         ]
-        
-        if len(tc_doc.linked_items) < initial_count:
-            # Set the flag to prevent the Test case from triggering another sync back
+        tc_doc.bugs = [
+            bug for bug in (tc_doc.bugs or [])
+            if not (bug.link_doctype == "Task" and bug.link_name == doc.name)
+        ]
+
+        if (
+            len(tc_doc.linked_items) < initial_linked_count
+            or len(tc_doc.bugs) < initial_bugs_count
+        ):
             tc_doc.flags.sync_in_progress = True
             tc_doc.save(ignore_permissions=True)
 
