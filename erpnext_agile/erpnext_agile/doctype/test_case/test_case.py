@@ -49,10 +49,29 @@ class TestCase(Document):
         self.remove_unlinked_tasks()
     
     def validate_linked_items(self):
-        """Validate linked tasks/projects"""
-        for link in self.linked_items:
+        """Validate linked_items and enforce Bug-only rules on bugs"""
+        for link in (self.linked_items or []):
             if not frappe.db.exists(link.link_doctype, link.link_name):
-                frappe.throw(f"Invalid link: {link.link_doctype} - {link.link_name}")
+                frappe.throw(_("Invalid link: {0} - {1}").format(link.link_doctype, link.link_name))
+
+        for bug in (self.bugs or []):
+            # Always enforce defaults server-side
+            bug.link_doctype = "Task"
+            bug.type = "Bug"
+
+            if not bug.link_name:
+                continue
+
+            task_issue_type = frappe.db.get_value("Task", bug.link_name, "issue_type")
+            if task_issue_type is None:
+                frappe.throw(_("Row #{0} in Bugs: Task {1} does not exist.").format(bug.idx, bug.link_name))
+
+            if task_issue_type != "Bug":
+                frappe.throw(
+                    _("Row #{0} in Bugs: Task {1} has type '{2}'. Only Tasks of type 'Bug' can be linked here.").format(
+                        bug.idx, bug.link_name, task_issue_type or "None"
+                    )
+                )
     
     @frappe.whitelist()
     def get_execution_count(self):
@@ -134,34 +153,33 @@ class TestCase(Document):
                     "name": self.name,
                     "description": self.title
                 })
-    
+                
     def create_linking_in_tasks(self):
-        """Create links in Task's 'Test Cycle Item' child table for linked tasks"""
-        for link in self.linked_items:
-            if link.link_doctype == "Task":
-                # Load the parent Task document
-                task_doc = frappe.get_doc("Task", link.link_name)
+        """Create links in Task's 'custom_test_cases' child table for both linked_items and bugs"""
+        all_links = (self.linked_items or []) + (self.bugs or [])
+        linked_task_names = {link.link_name for link in all_links if link.link_doctype == "Task" and link.link_name}
+
+        for task_name in linked_task_names:
+            task_doc = frappe.get_doc("Task", task_name)
+
+            # Check if the Test Case is already linked using a list comprehension
+            existing = [
+                item for item in task_doc.get("custom_test_cases", [])
+                if item.test_case == self.name
+            ]
+            if existing:
+                continue
+            # Append to the child table through the parent object
+            task_doc.append("custom_test_cases", {
+                "test_case": self.name
+            })
+            # Save the parent; this handles the child table insertion, 
+            # triggers parent hooks, and updates the timestamp correctly.
+            task_doc.flags.sync_in_progress = True
+            task_doc.save(ignore_permissions=True)
                 
-                # Check if the Test Case is already linked using a list comprehension
-                existing = [item for item in task_doc.get("custom_test_cases") 
-                            if item.test_case == self.name]
-                
-                if existing:
-                    # Optionally use frappe.msgprint if you don't want to halt the whole process
-                    continue
-                
-                # Append to the child table through the parent object
-                task_doc.append("custom_test_cases", {
-                    "test_case": self.name
-                })
-                
-                # Save the parent; this handles the child table insertion, 
-                # triggers parent hooks, and updates the timestamp correctly.
-                task_doc.flags.sync_in_progress = True
-                task_doc.save(ignore_permissions=True)
-    
     def remove_unlinked_tasks(self):
-        """Remove this Test Case from Tasks that were unlinked during this save."""
+        """Remove this Test Case from Tasks that were unlinked from both linked_items and bugs"""
         # Prevent infinite recursion loop between documents
         if self.is_new() or self.flags.sync_in_progress:
             return
@@ -171,22 +189,27 @@ class TestCase(Document):
             return
 
         # Find which tasks were present before the save, but are missing now
-        old_tasks = {link.link_name for link in old_doc.linked_items if link.link_doctype == "Task"}
-        current_tasks = {link.link_name for link in self.linked_items if link.link_doctype == "Task"}
-        
+        old_all = (old_doc.linked_items or []) + (old_doc.bugs or [])
+        current_all = (self.linked_items or []) + (self.bugs or [])
+
+        old_tasks = {link.link_name for link in old_all if link.link_doctype == "Task" and link.link_name}
+        current_tasks = {link.link_name for link in current_all if link.link_doctype == "Task" and link.link_name}
+
         removed_tasks = old_tasks - current_tasks
 
         for task_name in removed_tasks:
+            if not frappe.db.exists("Task", task_name):
+                continue
+
             task_doc = frappe.get_doc("Task", task_name)
-            
             initial_count = len(task_doc.custom_test_cases)
-            
+
             # Filter out this test case from the Task's child table
             task_doc.custom_test_cases = [
-                row for row in task_doc.custom_test_cases 
+                row for row in task_doc.custom_test_cases
                 if row.test_case != self.name
             ]
-            
+
             # Save only if something was actually removed
             if len(task_doc.custom_test_cases) < initial_count:
                 # Set the flag to prevent the Task from triggering another sync back
