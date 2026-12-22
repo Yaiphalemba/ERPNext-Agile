@@ -101,58 +101,118 @@ frappe.ui.form.on('Test Cycle Item', {
     }
 });
 
+
 function show_test_case_selector(frm) {
     let d = new frappe.ui.Dialog({
         title: __('Add Test Cases'),
+        size: 'extra-large',
         fields: [
+            {
+                fieldtype: 'Section Break',
+                label: __('Filters')
+            },
+            {
+                fieldtype: 'Link',
+                label: __('Link To'),
+                fieldname: 'linked_task',
+                options: 'Task'
+            },
+            {
+                fieldtype: 'Link',
+                label: __('Assigned To'),
+                fieldname: 'assigned_to',
+                options: 'User'
+            },
+            {
+                fieldtype: 'Column Break'
+            },
+            {
+                fieldtype: 'Date',
+                label: __('Created On'),
+                fieldname: 'created_on'
+            },
+            {
+                fieldtype: 'Link',
+                label: __('Created By'),
+                fieldname: 'created_by',
+                options: 'User'
+            },
+            {
+                fieldtype: 'Section Break'
+            },
             {
                 fieldtype: 'MultiSelectList',
                 label: __('Select Test Cases'),
                 fieldname: 'test_cases',
-                options: [],
-                get_data: () => {
+                get_data: (txt) => {
                     return frappe.call({
-                        method: 'frappe.client.get_list',
+                        method: 'get_test_cases',
+                        doc: frm.doc,
                         args: {
-                            doctype: 'Test Case',
                             filters: {
-                                'project': frm.doc.project,
-                                'status': 'Approved'
+                                linked_task: d.get_value('linked_task'),
+                                assigned_to: d.get_value('assigned_to'),
+                                created_on: d.get_value('created_on'),
+                                created_by: d.get_value('created_by')
                             },
-                            fields: ['name', 'title', 'priority'],
-                            limit_page_length: 0
+                            txt: txt || '',
                         }
                     }).then(r => {
-                        return r.message.map(tc => ({
+                        return (r.message || []).map(tc => ({
                             value: tc.name,
-                            description: `${tc.title} (${tc.priority})`
+                            description: `${tc.title || tc.name} (${tc.priority || ''})`
                         }));
                     });
                 }
             }
         ],
+
         primary_action_label: __('Add'),
+
         primary_action(values) {
-            if (!values.test_cases || values.test_cases.length === 0) {
+            if (!values.test_cases || !values.test_cases.length) {
                 frappe.msgprint(__('Please select at least one test case'));
                 return;
             }
-            
+
             frappe.call({
                 method: 'add_test_cases_bulk',
                 doc: frm.doc,
                 args: {
                     test_cases: values.test_cases
                 },
-                callback: () => {
-                    frm.reload_doc();
-                    d.hide();
+                freeze: true,
+                freeze_message: __('Adding Test Cases...'),
+                callback: (r) => {
+                    if (!r.exc) {
+                        frm.reload_doc();
+                        d.hide();
+                    }
                 }
             });
         }
     });
+
+    // Refresh available options whenever a filter changes
+    [
+    'linked_task',
+    'assigned_to',
+    'created_on',
+    'created_by'
+    ].forEach(fieldname => {
+        d.fields_dict[fieldname].$input.on('change', () => {
+            let field = d.fields_dict.test_cases;
+
+            // Clear previous search results
+            field.$input.val('');
+
+            // Trigger a fresh search using updated filters
+            field.refresh();
+        });
+    });
     d.show();
 }
+
 
 function execute_all_tests(frm) {
     frappe.confirm(

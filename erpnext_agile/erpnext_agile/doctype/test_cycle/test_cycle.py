@@ -3,7 +3,7 @@
 
 import frappe
 from frappe.model.document import Document
-from frappe.utils import today
+from frappe.utils import today, getdate
 
 class TestCycle(Document):
     def autoname(self):
@@ -131,3 +131,74 @@ class TestCycle(Document):
         
         self.save()
         frappe.msgprint(f"{len(test_cases)} test case(s) added to cycle")
+
+
+    @frappe.whitelist()
+    def get_test_cases(self, filters=None, txt=None):
+        filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
+
+        conditions = [
+            "tc.project = %(project)s",
+            "tc.status = 'Approved'"
+        ]
+
+        values = {
+            "project": self.project
+        }
+
+        if txt:
+            conditions.append(
+                "(tc.name LIKE %(txt)s OR tc.title LIKE %(txt)s)"
+            )
+            values["txt"] = f"%{txt}%"
+
+        # Link To: Test Case Link child table
+        if filters.get("linked_task"):
+            conditions.append("""
+                EXISTS (
+                    SELECT 1
+                    FROM `tabTest Case Link` tcl
+                    WHERE tcl.parent = tc.name
+                    AND tcl.parenttype = 'Test Case'
+                    AND tcl.parentfield = 'linked_items'
+                    AND tcl.link_name = %(linked_task)s
+                )
+            """)
+            values["linked_task"] = filters["linked_task"]
+
+        # Assigned To: Assigned To Users child table
+        if filters.get("assigned_to"):
+            conditions.append("""
+                EXISTS (
+                    SELECT 1
+                    FROM `tabAssigned To Users` atu
+                    WHERE atu.parent = tc.name
+                    AND atu.parenttype = 'Test Case'
+                    AND atu.parentfield = 'assigned_to_users'
+                    AND atu.user = %(assigned_to)s
+                )
+            """)
+            values["assigned_to"] = filters["assigned_to"]
+
+        # Created On
+        if filters.get("created_on"):
+            conditions.append("DATE(tc.creation) = %(created_on)s")
+            values["created_on"] = getdate(filters["created_on"])
+
+        # Created By
+        if filters.get("created_by"):
+            conditions.append("tc.owner = %(created_by)s")
+            values["created_by"] = filters["created_by"]
+
+        query = f"""
+            SELECT
+                tc.name,
+                tc.title,
+                tc.priority
+            FROM `tabTest Case` tc
+            WHERE {' AND '.join(conditions)}
+            ORDER BY tc.creation DESC
+            LIMIT 100
+        """
+
+        return frappe.db.sql(query, values, as_dict=True)
