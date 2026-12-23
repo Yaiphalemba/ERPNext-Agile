@@ -215,3 +215,39 @@ class TestCase(Document):
                 # Set the flag to prevent the Task from triggering another sync back
                 task_doc.flags.sync_in_progress = True
                 task_doc.save(ignore_permissions=True)
+                
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def test_case_query(doctype, txt, searchfield, start, page_len, filters):
+    conditions = []
+    values = {
+        "txt": f"%{txt}%",
+        "start": start,
+        "page_len": page_len,
+    }
+
+    if isinstance(filters, dict):
+        for key, val in filters.items():
+            if isinstance(val, (list, tuple)) and len(val) == 2:
+                op, v = val
+                conditions.append(f"`{key}` {op} %({key})s")
+                values[key] = v
+            else:
+                conditions.append(f"`{key}` = %({key})s")
+                values[key] = val
+
+    where_clause = f"AND {' AND '.join(conditions)}" if conditions else ""
+
+    return frappe.db.sql(
+        f"""
+        SELECT name, title, project, status
+        FROM `tabTest Case`
+        WHERE (name LIKE %(txt)s OR title LIKE %(txt)s)
+        {where_clause}
+        ORDER BY
+            IF(LOCATE(%(txt)s, name), LOCATE(%(txt)s, name), 99999),
+            modified DESC
+        LIMIT %(page_len)s OFFSET %(start)s
+        """,
+        values,
+    )
