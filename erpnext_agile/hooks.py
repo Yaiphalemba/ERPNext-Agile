@@ -353,6 +353,10 @@ scheduler_events = {
 # 	"Logging DocType Name": 30  # days to retain logs
 # }
 
+standard_queries = {
+    "Test Case": "erpnext_agile.erpnext_agile.doctype.test_case.test_case.test_case_query"
+}
+
 fixtures = [
     {"doctype": "Custom Field", "filters": [["module" , "in" , ("Erpnext Agile")]]}
 ]
