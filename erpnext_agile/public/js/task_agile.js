@@ -6,19 +6,21 @@ frappe.ui.form.on('Task', {
     before_save: function(frm) {
         if (frm.doc.is_agile && frappe.session.user != "Administrator") {
             if (['Completed', 'Cancelled'].includes(frm.doc.status)) {
-                // Perform any necessary actions for completed or cancelled tasks
                 frappe.throw(__('Cannot save task in "{0}" status.', [frm.doc.status]));
             }
         }
 
-        if (frm.is_new()) return;
+        // Normalize empty values (null, undefined, "") so comparisons don't misfire
+        let old_start = frm.initial_start_date || "";
+        let new_start = frm.doc.exp_start_date || "";
+        let old_end = frm.initial_end_date || "";
+        let new_end = frm.doc.exp_end_date || "";
 
-        // Compare current form values against the baseline captured on refresh
-        let dates_changed = (frm.initial_start_date !== frm.doc.exp_start_date) || 
-                            (frm.initial_end_date !== frm.doc.exp_end_date);
+        // Only count as a "timeline change" if the field was ALREADY set at least once before
+        let start_changed = (old_start !== new_start) && Boolean(frm.doc.custom_start_date_ever_set);
+        let end_changed = (old_end !== new_end) && Boolean(frm.doc.custom_end_date_ever_set);
 
-        if (dates_changed && !frm.timeline_reason_collected) {
-            
+        if ((start_changed || end_changed) && !frm.timeline_reason_collected) {
             frappe.validated = false; // Halt the standard save process
 
             let d = new frappe.ui.Dialog({
@@ -52,32 +54,22 @@ frappe.ui.form.on('Task', {
                             "Knowledge / Skill Gap (R&D or Senior Pairing Needed)",
                             "Technical Debt/Refactoring",
                             "Critical Security Vulnerability Identified",
-                            // "Other (Specify in Remarks)"
                         ]
-                    },
-                    // {
-                    //     label: 'Remarks',
-                    //     fieldname: 'remarks',
-                    //     fieldtype: 'Small Text',
-                    //     depends_on: 'eval:doc.reason == "Other (Specify in Remarks)"',
-                    //     mandatory_depends_on: 'eval:doc.reason == "Other (Specify in Remarks)"'
-                    // }
+                    }
                 ],
                 primary_action_label: 'Submit & Save',
                 primary_action: function(values) {
+                    const fmt = (date) => date ? frappe.datetime.str_to_user(date) : 'Empty';
+
                     frm.add_child("custom_timeline_change", {
                         changed_by: frappe.session.user,
                         changed_on: frappe.datetime.now_datetime(),
-                        change_synopsis: `Start Date: ${frappe.datetime.str_to_user(frm.initial_start_date)} → ${frappe.datetime.str_to_user(frm.doc.exp_start_date)}, \nEnd Date: ${frappe.datetime.str_to_user(frm.initial_end_date)} → ${frappe.datetime.str_to_user(frm.doc.exp_end_date)}`,
-                        // explanation: `${values.reason} \n${values.remarks || ''}`,
+                        change_synopsis: `Start Date: ${fmt(old_start)} → ${fmt(new_start)}, \nEnd Date: ${fmt(old_end)} → ${fmt(new_end)}`,
                         explanation: values.reason,
                     });
                     frm.refresh_field("custom_timeline_change");
 
                     let comment = `<b>🗓️ Timeline Updated</b><br><b>Reason:</b> ${values.reason}`;
-                    if (values.remarks) {
-                        comment += `<br><b>Remarks:</b> ${values.remarks}`;
-                    }
 
                     frappe.call({
                         method: "frappe.desk.form.utils.add_comment",
@@ -89,7 +81,7 @@ frappe.ui.form.on('Task', {
                             comment_by: frappe.session.user
                         },
                         callback: function(r) {
-                            frm.timeline_reason_collected = true; 
+                            frm.timeline_reason_collected = true;
                             d.hide();
                             frm.save(); // Re-trigger the save process
                         }
@@ -97,16 +89,29 @@ frappe.ui.form.on('Task', {
                 }
             });
             d.show();
+            return; // Stop here so flags aren't flipped until the save actually goes through
+        }
+
+        // Save is proceeding: permanently mark flags if dates are populated
+        if (frm.doc.exp_start_date && !frm.doc.custom_start_date_ever_set) {
+            frm.doc.custom_start_date_ever_set = 1;
+        }
+        if (frm.doc.exp_end_date && !frm.doc.custom_end_date_ever_set) {
+            frm.doc.custom_end_date_ever_set = 1;
         }
     },
 
     after_save: function(frm) {
-        // Reset the variables so consecutive saves on the same page don't break
         frm.timeline_reason_collected = false;
         frm.initial_start_date = frm.doc.exp_start_date;
         frm.initial_end_date = frm.doc.exp_end_date;
     },
+
     refresh: function(frm) {
+        // Capture baseline regardless of is_agile (and even for new forms, it'll just be empty)
+        frm.initial_start_date = frm.doc.exp_start_date;
+        frm.initial_end_date = frm.doc.exp_end_date;
+
         if (frm.doc.is_agile) {
             toggle_exp_end_date(frm);
             hide_sidebar_assignment(frm);
@@ -115,47 +120,22 @@ frappe.ui.form.on('Task', {
             assignee_users_query(frm);
             set_custom_components_and_labels_query(frm);
             set_version_query(frm);
-            // Add Version Control buttons
-            // frm.add_custom_button(__('Version History'), function() {
-            //     show_version_history(frm);
-            // }, __('Version Control'));
-            
-            // frm.add_custom_button(__('Create Version'), function() {
-            //     create_version_snapshot(frm);
-            // }, __('Version Control'));
-            
-            // frm.add_custom_button(__('Restore Version'), function() {
-            //     show_restore_dialog(frm);
-            // }, __('Version Control'));
-            
+
             if (frm.doc.issue_status) {
-                // Add workflow transition buttons
                 add_workflow_transition_buttons(frm);
             }
-            
-            // Add custom buttons for agile features
-            add_agile_buttons(frm);
-            
-            // Show agile fields
-            show_agile_fields(frm);
-            
-            // Add custom indicators
-            add_agile_indicators(frm);
 
-            if (!frm.is_new()) {
-                frm.initial_start_date = frm.doc.exp_start_date;
-                frm.initial_end_date = frm.doc.exp_end_date;
-            }
+            add_agile_buttons(frm);
+            show_agile_fields(frm);
+            add_agile_indicators(frm);
         }
-        
-        // Show agile status indicator if available
+
         if (frm.doc.issue_status && (!frm.doc.custom_timer_status || frm.doc.custom_timer_status === 0)) {
             frm.page.set_indicator(frm.doc.issue_status,
                 get_agile_status_color(frm.doc.issue_status)
             );
         }
-        
-        // Show timer indicator if timer is running
+
         if (frm.doc.custom_timer_status === 1) {
             show_timer_indicator(frm);
         }
